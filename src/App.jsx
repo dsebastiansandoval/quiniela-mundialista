@@ -435,7 +435,7 @@ export default function App() {
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span style={{ fontSize: 28 }}>⚽</span>
               <div>
-                <h1 style={S.ttl}>Quiniela Mundialista</h1>
+                <h1 style={S.ttl}>Polla Mundialista</h1>
                 <p style={S.sub}>Mundial 2026 · $1 por participante{paid > 0 ? ` · $${paid} en bote` : ""}</p>
               </div>
             </div>
@@ -497,7 +497,7 @@ function Tabla({ board, prz, paid, count }) {
     <div>
       {prz && (
         <div style={S.prizes}>
-          {[["🥇", "1° lugar", prz.f], ["🥈", "2° lugar", prz.s], ["🥉", "3° lugar", prz.t], ["🎖️", "Quiniela", prz.q], ["💰", "Bote", paid]].map(([e, l, v]) => (
+          {[["🥇", "1° lugar", prz.f], ["🥈", "2° lugar", prz.s], ["🥉", "3° lugar", prz.t], ["🎖️", "Admin", prz.q], ["💰", "Bote", paid]].map(([e, l, v]) => (
             <div key={l} style={{ flex: 1, textAlign: "center" }}>
               <div style={{ fontSize: 22 }}>{e}</div>
               <div style={{ fontSize: 10, color: "rgba(255,255,255,.7)" }}>{l}</div>
@@ -592,9 +592,9 @@ function Inscribirse({ regName, setRegName, register, regDone, confirmMe, me, se
           <li>Regístrate con tu nombre aquí</li>
           <li>Paga $1 al admin (te activa en el bote)</li>
           <li>Ingresa tu pronóstico antes de cada partido</li>
-          <li><strong>3 pts</strong> si adivinas el marcador exacto</li>
-          <li><strong>1 pt</strong> si adivinas el resultado sin marcador</li>
-          <li>El bote: <strong>50%</strong> 1° · <strong>25%</strong> 2° · <strong>15%</strong> 3° · <strong>10%</strong> Quiniela</li>
+          <li><strong>3 pts</strong> si aciertas el marcador exacto</li>
+          <li><strong>1 pt</strong> si aciertas el resultado sin marcador</li>
+          <li>El bote: <strong>50%</strong> 1° · <strong>25%</strong> 2° · <strong>15%</strong> 3° · <strong>10%</strong> Polla</li>
         </ul>
       </div>
     </div>
