@@ -1,19 +1,36 @@
 import { useState, useEffect, useCallback } from "react";
 
-// ── Storage: usa localStorage (funciona fuera de Claude) ─────────────────
+// ── Supabase client (datos compartidos en tiempo real) ────────────────────
+const SUPA_URL = "https://jwxldbsgkzmdohergqls.supabase.co";
+const SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp3eGxkYnNna3ptZG9oZXJncWxzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODExODg1MTUsImV4cCI6MjA5Njc2NDUxNX0.0SwR9rLKHQyU5COf22cdxbi7B2vuLctQjRtDhhTvzes";
+
+async function supaFetch(path, options = {}) {
+  const res = await fetch(`${SUPA_URL}/rest/v1/${path}`, {
+    ...options,
+    headers: {
+      apikey: SUPA_KEY,
+      Authorization: `Bearer ${SUPA_KEY}`,
+      "Content-Type": "application/json",
+      Prefer: options.prefer || "return=representation",
+      ...(options.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`Supabase ${res.status}: ${err}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : [];
+}
+
+// localStorage solo para myId (es local por diseño)
 const storage = {
   async get(key) {
-    try {
-      const val = localStorage.getItem(key);
-      return val ? { value: val } : null;
-    } catch { return null; }
+    try { const v = localStorage.getItem(key); return v ? { value: v } : null; } catch { return null; }
   },
   async set(key, value) {
     try { localStorage.setItem(key, value); return { key, value }; } catch { return null; }
   },
-  async delete(key) {
-    try { localStorage.removeItem(key); return { key, deleted: true }; } catch { return null; }
-  }
 };
 
 
@@ -266,30 +283,33 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-        const [p, r, pr, mi] = await Promise.allSettled([
-          storage.get("qm_p"), storage.get("qm_r"),
-          storage.get("qm_pr"), storage.get("qm_mi"),
+        const [parts, ress, predss, mi] = await Promise.allSettled([
+          supaFetch("participants?select=*&order=created_at"),
+          supaFetch("results?select=*"),
+          supaFetch("predictions?select=*"),
+          storage.get("qm_mi"),
         ]);
-        if (p.value?.value) setParticipants(JSON.parse(p.value.value));
-        if (r.value?.value) setResults(JSON.parse(r.value.value));
-        if (pr.value?.value) setPreds(JSON.parse(pr.value.value));
+        if (parts.status === "fulfilled") setParticipants(parts.value || []);
+        if (ress.status === "fulfilled") {
+          const rmap = {};
+          (ress.value || []).forEach(r => { rmap[r.match_id] = { h: r.home_score, a: r.away_score }; });
+          setResults(rmap);
+        }
+        if (predss.status === "fulfilled") {
+          const pmap = {};
+          (predss.value || []).forEach(p => {
+            if (!pmap[p.participant_id]) pmap[p.participant_id] = {};
+            pmap[p.participant_id][p.match_id] = { h: p.home_score, a: p.away_score };
+          });
+          setPreds(pmap);
+        }
         if (mi.value?.value) setMyId(mi.value.value);
-      } catch {}
+      } catch (e) { t$("⚠️ Error cargando datos"); console.error(e); }
       setLoading(false);
     })();
   }, []);
 
-  const save = useCallback(async (np, nr, npr) => {
-    setSaving(true);
-    try {
-      const ops = [];
-      if (np != null) ops.push(storage.set("qm_p", JSON.stringify(np)));
-      if (nr != null) ops.push(storage.set("qm_r", JSON.stringify(nr)));
-      if (npr != null) ops.push(storage.set("qm_pr", JSON.stringify(npr)));
-      await Promise.all(ops);
-    } catch { t$("⚠️ Error guardando"); }
-    setSaving(false);
-  }, []);
+  const save = useCallback(async () => {}, []);
 
   const syncLive = useCallback(async (force = false) => {
     setLiveStatus("fetching");
@@ -330,9 +350,16 @@ export default function App() {
     const name = regName.trim();
     if (!name) { t$("Escribe tu nombre"); return; }
     if (participants.find(p => p.name.toLowerCase() === name.toLowerCase())) { t$("Ese nombre ya existe"); return; }
-    const np = [...participants, { id: Date.now().toString(), name, paid: false }];
-    setParticipants(np); setRegDone(np[np.length - 1]);
-    await save(np, null, null);
+    const newP = { id: Date.now().toString(), name, paid: false };
+    try {
+      await supaFetch("participants", {
+        method: "POST",
+        body: JSON.stringify(newP),
+        prefer: "return=representation",
+      });
+      setParticipants(prev => [...prev, newP]);
+      setRegDone(newP);
+    } catch (e) { t$("⚠️ Error al registrar"); console.error(e); }
   };
 
   const confirmMe = async id => {
@@ -342,15 +369,51 @@ export default function App() {
   };
 
   const setResult = async (mid, field, val) => {
-    const nr = { ...results, [mid]: { ...(results[mid] || {}), [field]: val } };
-    setResults(nr); await save(null, nr, null);
+    const current = results[mid] || {};
+    const updated = { ...current, [field]: val };
+    setResults(prev => ({ ...prev, [mid]: updated }));
+    try {
+      await supaFetch("results", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+        body: JSON.stringify({ match_id: mid, home_score: updated.h ?? "", away_score: updated.a ?? "" }),
+        prefer: "resolution=merge-duplicates",
+      });
+    } catch (e) { console.error("setResult error:", e); }
   };
   const setPred = async (pid, mid, field, val) => {
-    const np = { ...preds, [pid]: { ...(preds[pid] || {}), [mid]: { ...((preds[pid] || {})[mid] || {}), [field]: val } } };
-    setPreds(np); await save(null, null, np);
+    const current = (preds[pid] || {})[mid] || {};
+    const updated = { ...current, [field]: val };
+    setPreds(prev => ({ ...prev, [pid]: { ...(prev[pid] || {}), [mid]: updated } }));
+    try {
+      await supaFetch("predictions", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+        body: JSON.stringify({ participant_id: pid, match_id: mid, home_score: updated.h ?? "", away_score: updated.a ?? "" }),
+        prefer: "resolution=merge-duplicates",
+      });
+    } catch (e) { console.error("setPred error:", e); }
   };
-  const togglePaid = async id => { const np = participants.map(p => p.id === id ? { ...p, paid: !p.paid } : p); setParticipants(np); await save(np, null, null); };
-  const removePart = async id => { const np = participants.filter(p => p.id !== id); const npr = { ...preds }; delete npr[id]; setParticipants(np); setPreds(npr); await save(np, null, npr); };
+  const togglePaid = async id => {
+    const p = participants.find(x => x.id === id);
+    if (!p) return;
+    const newPaid = !p.paid;
+    setParticipants(prev => prev.map(x => x.id === id ? { ...x, paid: newPaid } : x));
+    try {
+      await supaFetch(`participants?id=eq.${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ paid: newPaid }),
+        prefer: "return=representation",
+      });
+    } catch (e) { console.error("togglePaid error:", e); }
+  };
+  const removePart = async id => {
+    setParticipants(prev => prev.filter(p => p.id !== id));
+    setPreds(prev => { const n = { ...prev }; delete n[id]; return n; });
+    try {
+      await supaFetch(`participants?id=eq.${id}`, { method: "DELETE", prefer: "" });
+    } catch (e) { console.error("removePart error:", e); }
+  };
 
   const me = participants.find(p => p.id === myId);
 
